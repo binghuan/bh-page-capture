@@ -1,0 +1,25 @@
+{
+  "manifest_version": 3,
+  "name": "BH Page Capture",
+  "version": "1.0.0",
+  "description": "Capture and save full-page screenshots as PNG files.",
+  "permissions": ["activeTab", "scripting", "offscreen", "downloads"],
+  "action": {
+    "default_title": "BH Page Capture",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "32": "icons/icon-32.png"
+    }
+  },
+  "icons": {
+    "16": "icons/icon-16.png",
+    "32": "icons/icon-32.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  }
+}
