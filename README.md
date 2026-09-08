@@ -15,4 +15,10 @@ The page scrolls while the image is collected, then returns to your original pos
 
 - Chrome blocks extensions from capturing internal browser pages such as `chrome://extensions`.
 - Very tall pages can exceed Chrome's maximum canvas size. In that case, use the browser print flow or split the capture into sections.
-- Fixed toolbars are included once at the top rather than repeated throughout the image.
+- Pages with a locked document and one large, visible vertical scrolling panel are supported (for example, app layouts with a header above the content). The header and footer are included once, and the panel returns to its original scroll position afterward.
+- Small or partially clipped panels, multiple independent panels, and panels that also scroll horizontally are not combined into a full-page capture.
+- Fixed toolbars are included once at the top rather than repeated throughout the image. Sticky toolbars inside a captured panel are also included once.
+
+## Development checks
+
+Run `node --test tests/capture.test.cjs` to check document and panel capture, overlapping tiles, fractional coordinates, restoration after errors, and compositor cropping.

@@ -1,0 +1,113 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+
+const captureSource = fs.readFileSync('background.js', 'utf8').split('async function capturePage(captureId) {')[1];
+
+function element({ height = 800, content = height, width = 1200, top = 0, overflow = 'visible', position = 'static', parent = null } = {}) {
+  let style = 'color: red';
+  return {
+    clientHeight: height, scrollHeight: content, clientWidth: width, scrollWidth: width,
+    clientTop: 0, scrollTop: 0, scrollLeft: 0, parent,
+    computed: { overflowY: overflow, position, visibility: 'visible' },
+    style: { setProperty: (key, value) => { style += `;${key}:${value}`; } },
+    getAttribute: () => style,
+    setAttribute: (_key, value) => { style = value; },
+    removeAttribute: () => { style = null; },
+    getBoundingClientRect: () => ({ top, left: 0, bottom: top + height, right: width }),
+    contains(other) { for (let p = other.parent; p; p = p.parent) if (p === this) return true; return false; },
+    scrollTo({ left, top }) { this.scrollLeft = left; this.scrollTop = Math.min(top, this.scrollHeight - this.clientHeight); }
+  };
+}
+
+async function capture({ nested = true, failTile = false, fractional = false, smallPanel = false } = {}) {
+  const root = element({ content: nested ? 800 : 2100 });
+  const panel = element({ height: fractional ? 708 : 700, top: fractional ? 91.75 : 100,
+    content: 2100 + 175, overflow: 'auto', width: smallPanel ? 250 : 1200, parent: root });
+  panel.scrollTop = 123;
+  const sticky = element({ height: 40, position: 'sticky', parent: panel });
+  const messages = [];
+  const window = { innerWidth: 1200, innerHeight: 800, devicePixelRatio: 1.25, scrollX: 0, scrollY: nested ? 0 : 47,
+    scrollTo({ left, top }) { this.scrollX = left; this.scrollY = Math.min(top, root.scrollHeight - 800); } };
+  const sandbox = {
+    window, document: { scrollingElement: root, documentElement: root, body: root, title: 'Fixture',
+      querySelectorAll: () => nested ? [root, panel, sticky] : [root] },
+    getComputedStyle: e => e.computed, setTimeout: callback => callback(),
+    chrome: { runtime: { sendMessage(payload, callback) {
+      messages.push(payload);
+      callback?.(failTile && payload.type === 'PAGE_CAPTURE_TILE' && messages.filter(m => m.type === 'PAGE_CAPTURE_TILE').length === 2 ? { ok: false, error: 'fixture failure' } : { ok: true });
+      return Promise.resolve();
+    } } }
+  };
+  vm.createContext(sandbox);
+  await vm.runInContext(`(async function capturePage(captureId) {${captureSource})("test")`, sandbox);
+  return { messages, root, panel, sticky, window };
+}
+
+test('nested page captures all rows, header once, and restores styles and scroll', async () => {
+  const { messages, panel, sticky } = await capture();
+  assert.equal(messages[0].height, 2375);
+  const tiles = messages.filter(m => m.type === 'PAGE_CAPTURE_TILE');
+  assert.equal(tiles.length, 4);
+  let bottom = 0;
+  for (const region of tiles.flatMap(t => t.regions)) {
+    assert.equal(region.y, bottom, 'regions must cover output without gaps or overlap');
+    bottom += region.height;
+    assert.ok(region.sy >= 0 && region.sy + region.height <= 800);
+  }
+  assert.equal(bottom, 2375);
+  assert.equal(panel.scrollTop, 123);
+  assert.equal(panel.getAttribute('style'), 'color: red');
+  assert.equal(sticky.getAttribute('style'), 'color: red');
+  assert.equal(messages.at(-1).type, 'PAGE_CAPTURE_COMPLETE');
+});
+
+test('fractional header and footer keep continuous output', async () => {
+  const { messages } = await capture({ fractional: true });
+  let bottom = 0;
+  for (const r of messages.filter(m => m.regions).flatMap(m => m.regions)) {
+    assert.equal(r.y, bottom);
+    bottom += r.height;
+  }
+  assert.equal(bottom, messages[0].height);
+});
+
+test('ordinary document capture retains window scrolling', async () => {
+  const { messages, window } = await capture({ nested: false });
+  assert.equal(messages[0].height, 2100);
+  assert.deepEqual(messages.filter(m => m.type === 'PAGE_CAPTURE_TILE').map(m => m.y), [0, 800, 1300]);
+  assert.equal(window.scrollY, 47);
+});
+
+test('small scrollable panels are not mistaken for the page', async () => {
+  const { messages } = await capture({ smallPanel: true });
+  assert.equal(messages[0].height, 800);
+  assert.equal(messages[0].rows, 1);
+});
+
+test('capture failure restores original scroll position and styles', async () => {
+  const { messages, panel, sticky } = await capture({ failTile: true });
+  assert.equal(messages.at(-1).type, 'PAGE_CAPTURE_FAILED');
+  assert.equal(panel.scrollTop, 123);
+  assert.equal(panel.getAttribute('style'), 'color: red');
+  assert.equal(sticky.getAttribute('style'), 'color: red');
+});
+
+test('compositor crops at device scale and retains legacy full tile drawing', async () => {
+  const calls = [];
+  const sandbox = {
+    chrome: { runtime: { onMessage: { addListener() {} } } },
+    document: { createElement: () => ({ getContext: () => ({ drawImage: (...args) => calls.push(args) }) }) },
+    Image: class { set src(value) { this.onload(); } }
+  };
+  vm.createContext(sandbox);
+  vm.runInContext(fs.readFileSync('offscreen.js', 'utf8'), sandbox);
+  await sandbox.handleMessage({ type: 'OFFSCREEN_INIT', width: 1200, height: 3000, scale: 1.25 });
+  await sandbox.handleMessage({ type: 'OFFSCREEN_DRAW_TILE', regions: [
+    { sx: 0, sy: 91.75, width: 1200, height: 708, x: 0, y: 799.75 }
+  ] });
+  assert.deepEqual(calls[0].slice(1), [0, 115, 1500, 885, 0, 1000, 1500, 885]);
+  await sandbox.handleMessage({ type: 'OFFSCREEN_DRAW_TILE', x: 0, y: 800 });
+  assert.deepEqual(calls[1].slice(1), [0, 1000]);
+});

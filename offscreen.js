@@ -27,7 +27,21 @@ async function handleMessage(message) {
   if (message.type === "OFFSCREEN_DRAW_TILE") {
     if (!canvas) throw new Error("The image canvas has not been initialized.");
     const image = await loadImage(message.dataUrl);
-    context.drawImage(image, Math.round(message.x * scale), Math.round(message.y * scale));
+    if (message.regions) {
+      for (const region of message.regions) {
+        const sx = Math.round(region.sx * scale);
+        const sy = Math.round(region.sy * scale);
+        const sw = Math.round((region.sx + region.width) * scale) - sx;
+        const sh = Math.round((region.sy + region.height) * scale) - sy;
+        const dx = Math.round(region.x * scale);
+        const dy = Math.round(region.y * scale);
+        const dw = Math.round((region.x + region.width) * scale) - dx;
+        const dh = Math.round((region.y + region.height) * scale) - dy;
+        if (sw > 0 && sh > 0) context.drawImage(image, sx, sy, sw, sh, dx, dy, dw, dh);
+      }
+    } else {
+      context.drawImage(image, Math.round(message.x * scale), Math.round(message.y * scale));
+    }
     return { ok: true };
   }
 

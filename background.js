@@ -86,7 +86,8 @@ async function captureTile(tab, message) {
     type: "OFFSCREEN_DRAW_TILE",
     dataUrl,
     x: message.x,
-    y: message.y
+    y: message.y,
+    regions: message.regions
   });
 
   const completed = currentCapture.completed + 1;
@@ -186,52 +187,111 @@ async function capturePage(captureId) {
   };
 
   const root = document.scrollingElement || document.documentElement;
-  const startX = window.scrollX;
-  const startY = window.scrollY;
-  const fixedElements = [...document.querySelectorAll("*")]
-    .filter((element) => getComputedStyle(element).position === "fixed")
-    .map((element) => ({ element, style: element.getAttribute("style") }));
+  const viewportWidth = window.innerWidth;
+  const viewportHeight = window.innerHeight;
+  const elements = [...document.querySelectorAll("*")];
+  // App layouts often lock the document and scroll a large main element instead.
+  // Ignore small panels and partially clipped containers: they are not the page.
+  const container = root.scrollHeight <= viewportHeight + 1
+    ? elements.filter((element) => {
+      if (element === root) return false;
+      const style = getComputedStyle(element);
+      const rect = element.getBoundingClientRect();
+      return /^(auto|scroll)$/.test(style.overflowY)
+        && element.scrollHeight > element.clientHeight + 1
+        && element.clientWidth >= viewportWidth * 0.75
+        && element.clientHeight >= viewportHeight * 0.5
+        && rect.top >= 0 && rect.left >= 0
+        && rect.bottom <= viewportHeight + 1 && rect.right <= viewportWidth + 1
+        && style.visibility === "visible";
+    }).sort((a, b) => b.clientWidth * b.clientHeight - a.clientWidth * a.clientHeight)[0]
+    : null;
+  const scroller = container || root;
+  const startX = container ? container.scrollLeft : window.scrollX;
+  const startY = container ? container.scrollTop : window.scrollY;
+  const savedStyles = new Map();
+  const rememberStyle = (element) => {
+    if (!savedStyles.has(element)) savedStyles.set(element, element.getAttribute("style"));
+  };
+  const overlays = elements.filter((element) => {
+    const position = getComputedStyle(element).position;
+    // Never hide the scrolling element or an ancestor containing the page.
+    return (position === "fixed" || position === "sticky")
+      && element !== scroller && !element.contains(scroller)
+      && (!container || container.contains(element));
+  });
+  const scrollTo = (x, y) => container
+    ? container.scrollTo({ left: x, top: y, behavior: "instant" })
+    : window.scrollTo({ left: x, top: y, behavior: "instant" });
 
   try {
-    const width = Math.max(root.scrollWidth, document.documentElement.scrollWidth, document.body?.scrollWidth || 0);
-    const height = Math.max(root.scrollHeight, document.documentElement.scrollHeight, document.body?.scrollHeight || 0);
-    const viewportWidth = window.innerWidth;
-    const viewportHeight = window.innerHeight;
+    rememberStyle(scroller);
+    scroller.style.setProperty("scroll-behavior", "auto", "important");
+    scroller.style.setProperty("scroll-snap-type", "none", "important");
+    const rect = container?.getBoundingClientRect();
+    const top = container ? rect.top + container.clientTop : 0;
+    const tileHeight = container ? container.clientHeight : viewportHeight;
+    const contentHeight = container ? container.scrollHeight
+      : Math.max(root.scrollHeight, document.documentElement.scrollHeight, document.body?.scrollHeight || 0);
+    const width = container ? viewportWidth
+      : Math.max(root.scrollWidth, document.documentElement.scrollWidth, document.body?.scrollWidth || 0);
+    const height = container ? viewportHeight + contentHeight - tileHeight : contentHeight;
     const xs = uniquePositions(width, viewportWidth);
-    const ys = uniquePositions(height, viewportHeight);
+    const ys = uniquePositions(contentHeight, tileHeight);
 
+    if (container && container.scrollWidth > container.clientWidth + 1) {
+      throw new Error("This page's content panel also scrolls horizontally. Only vertical panels are supported.");
+    }
     await message({
-      type: "PAGE_CAPTURE_INIT",
-      id: captureId,
-      width,
-      height,
-      scale: window.devicePixelRatio,
-      columns: xs.length,
-      rows: ys.length
+      type: "PAGE_CAPTURE_INIT", id: captureId, width, height,
+      scale: window.devicePixelRatio, columns: xs.length, rows: ys.length
     });
 
     let isFirstTile = true;
+    let coveredY = 0;
     for (const requestedY of ys) {
       for (const requestedX of xs) {
-        window.scrollTo(requestedX, requestedY);
-        // Chrome permits at most two captureVisibleTab calls per second.
-        await sleep(550);
-        if (!isFirstTile) fixedElements.forEach(({ element }) => {
+        scrollTo(requestedX, requestedY);
+        if (!isFirstTile) overlays.forEach((element) => {
+          rememberStyle(element);
           element.style.setProperty("visibility", "hidden", "important");
         });
-        await message({ type: "PAGE_CAPTURE_TILE", id: captureId, x: window.scrollX, y: window.scrollY });
+        // Chrome permits at most two captureVisibleTab calls per second.
+        await sleep(550);
+        const x = container ? container.scrollLeft : window.scrollX;
+        const y = container ? container.scrollTop : window.scrollY;
+        if (Math.abs(y - requestedY) > 1 || Math.abs(x - requestedX) > 1) {
+          throw new Error("The page could not scroll to the next screenshot. Please try again after it finishes loading.");
+        }
+        let regions;
+        if (container) {
+          regions = [];
+          if (isFirstTile && top > 0) {
+            regions.push({ sx: 0, sy: 0, width, height: top, x: 0, y: 0 });
+          }
+          // Draw only new rows so the final overlapping tile cannot erase
+          // content (including the first appearance of a sticky toolbar).
+          const skip = Math.max(0, coveredY - y);
+          regions.push({ sx: 0, sy: top + skip, width,
+            height: tileHeight - skip, x: 0, y: top + y + skip });
+          coveredY = y + tileHeight;
+          if (requestedY === ys.at(-1) && top + tileHeight < viewportHeight) {
+            regions.push({ sx: 0, sy: top + tileHeight, width,
+              height: viewportHeight - top - tileHeight, x: 0, y: top + contentHeight });
+          }
+        }
+        await message({ type: "PAGE_CAPTURE_TILE", id: captureId, x, y, regions });
         isFirstTile = false;
       }
     }
-
     await message({ type: "PAGE_CAPTURE_COMPLETE", id: captureId, title: document.title });
   } catch (error) {
     chrome.runtime.sendMessage({ type: "PAGE_CAPTURE_FAILED", id: captureId, error: error.message }).catch(() => {});
   } finally {
-    fixedElements.forEach(({ element, style }) => {
+    scrollTo(startX, startY);
+    savedStyles.forEach((style, element) => {
       if (style === null) element.removeAttribute("style");
       else element.setAttribute("style", style);
     });
-    window.scrollTo(startX, startY);
   }
 }
