@@ -1,5 +1,11 @@
 # BH Page Capture
 
+## Feature overview
+
+![bh-page-capture — feature flow diagram](README-assets/project-preview.svg)
+
+Conceptual feature flow based on this repository; this is a documentation diagram, not an application screenshot.
+
 A small, private-by-default Chrome extension that captures the current tab as a full-page PNG. The capture happens locally: the extension scrolls the page in viewport-sized tiles, combines those tiles in the browser, and saves the result to Downloads.
 
 ## Install locally
