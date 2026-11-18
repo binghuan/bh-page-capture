@@ -21,7 +21,7 @@ function element({ height = 800, content = height, width = 1200, top = 0, overfl
   };
 }
 
-async function capture({ nested = true, failTile = false, fractional = false, smallPanel = false } = {}) {
+async function capture({ nested = true, failTile = false, fractional = false, smallPanel = false, contentType = 'text/html' } = {}) {
   const root = element({ content: nested ? 800 : 2100 });
   const panel = element({ height: fractional ? 708 : 700, top: fractional ? 91.75 : 100,
     content: 2100 + 175, overflow: 'auto', width: smallPanel ? 250 : 1200, parent: root });
@@ -31,7 +31,7 @@ async function capture({ nested = true, failTile = false, fractional = false, sm
   const window = { innerWidth: 1200, innerHeight: 800, devicePixelRatio: 1.25, scrollX: 0, scrollY: nested ? 0 : 47,
     scrollTo({ left, top }) { this.scrollX = left; this.scrollY = Math.min(top, root.scrollHeight - 800); } };
   const sandbox = {
-    window, document: { scrollingElement: root, documentElement: root, body: root, title: 'Fixture',
+    window, document: { contentType, scrollingElement: root, documentElement: root, body: root, title: 'Fixture',
       querySelectorAll: () => nested ? [root, panel, sticky] : [root] },
     getComputedStyle: e => e.computed, setTimeout: callback => callback(),
     chrome: { runtime: { sendMessage(payload, callback) {
@@ -44,6 +44,12 @@ async function capture({ nested = true, failTile = false, fractional = false, sm
   await vm.runInContext(`(async function capturePage(captureId) {${captureSource})("test")`, sandbox);
   return { messages, root, panel, sticky, window };
 }
+
+test('PDF documents request PDF rendering without scrolling the viewer', async () => {
+  const { messages, window } = await capture({ contentType: 'application/pdf', nested: false });
+  assert.deepEqual(messages.map(message => message.type), ['PAGE_CAPTURE_PDF']);
+  assert.equal(window.scrollY, 47);
+});
 
 test('nested page captures all rows, header once, and restores styles and scroll', async () => {
   const { messages, panel, sticky } = await capture();

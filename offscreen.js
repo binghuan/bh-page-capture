@@ -10,6 +10,12 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 });
 
 async function handleMessage(message) {
+  if (message.type === "OFFSCREEN_RENDER_PDF") {
+    const { renderPdfCanvas } = await import("./pdf-capture.mjs");
+    canvas = await renderPdfCanvas(message.url, (completed, total) =>
+      chrome.runtime.sendMessage({ type: "PDF_CAPTURE_PROGRESS", id: message.id, completed, total }));
+    return { ok: true };
+  }
   if (message.type === "OFFSCREEN_INIT") {
     scale = message.scale;
     const pixelWidth = Math.ceil(message.width * scale);

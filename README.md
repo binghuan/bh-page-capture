@@ -17,6 +17,10 @@ A small, private-by-default Chrome extension that captures the current tab as a 
 
 The page scrolls while the image is collected, then returns to your original position. The finished PNG appears in your Downloads folder. Chrome limits capture speed, so long pages can take a little while.
 
+In Edge or Chrome, open a PDF link ending in `.pdf` and choose **Capture full page** to save all pages as one vertical PNG. Capture uses the original PDF and preserves your reading position. The viewer toolbar and unsaved annotations are excluded. Long documents are scaled down to fit the PNG.
+
+PDF rendering uses the bundled Mozilla PDF.js 6.5.438 distribution. Its license and asset notices are in `vendor/pdfjs/`.
+
 ## Notes
 
 - Chrome blocks extensions from capturing internal browser pages such as `chrome://extensions`.

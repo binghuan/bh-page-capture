@@ -13,8 +13,19 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return;
   }
 
+  if (message.type === "PDF_CAPTURE_PROGRESS" && currentCapture?.id === message.id) {
+    setStatus({ ...currentCapture, completed: message.completed, total: message.total,
+      message: `Rendering PDF… ${message.completed}/${message.total}` });
+  }
+
   if (message.type === "PAGE_CAPTURE_INIT") {
     initializeCanvas(message).then(sendResponse).catch((error) => sendResponse({ ok: false, error: error.message }));
+    return true;
+  }
+
+  if (message.type === "PAGE_CAPTURE_PDF" && sender.tab) {
+    renderPdf(sender.tab, message.id).then(() => sendResponse({ ok: true }))
+      .catch((error) => sendResponse({ ok: false, error: error.message }));
     return true;
   }
 
@@ -37,7 +48,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 });
 
 async function startCapture() {
-  if (currentCapture?.state === "capturing") {
+  if (["capturing", "saving"].includes(currentCapture?.state)) {
     return { ok: false, error: "A capture is already in progress." };
   }
 
@@ -51,6 +62,10 @@ async function startCapture() {
   setStatus({ state: "capturing", id, completed: 0, total: 0, message: "Preparing page…" });
 
   try {
+    if (/\.pdf$/i.test(new URL(tab.url).pathname) && /^(https?|file):/.test(tab.url)) {
+      renderPdf(tab, id).catch((error) => setStatus({ state: "error", message: friendlyError(error) }));
+      return { ok: true };
+    }
     chrome.scripting.executeScript({
       target: { tabId: tab.id },
       func: capturePage,
@@ -61,6 +76,13 @@ async function startCapture() {
     setStatus({ state: "error", message: friendlyError(error) });
     return { ok: false, error: friendlyError(error) };
   }
+}
+
+async function renderPdf(tab, id) {
+  assertActiveCapture(id);
+  setStatus({ ...currentCapture, message: "Opening PDF…" });
+  await sendToOffscreen({ type: "OFFSCREEN_RENDER_PDF", url: tab.url, id });
+  await finishCapture({ id, title: tab.title || "PDF" });
 }
 
 async function initializeCanvas(message) {
@@ -131,8 +153,8 @@ async function ensureOffscreenDocument() {
   if (contexts.length) return;
   await chrome.offscreen.createDocument({
     url: OFFSCREEN_DOCUMENT,
-    reasons: ["BLOBS"],
-    justification: "Combine viewport screenshots into one downloadable PNG."
+    reasons: ["BLOBS", "WORKERS"],
+    justification: "Render PDF pages with a local worker and combine pages or screenshots into one downloadable PNG."
   });
 }
 
@@ -185,6 +207,15 @@ async function capturePage(captureId) {
     if (!positions.length || positions.at(-1) !== maximum) positions.push(maximum);
     return [...new Set(positions)];
   };
+
+  if (document.contentType === "application/pdf") {
+    try {
+      await message({ type: "PAGE_CAPTURE_PDF", id: captureId });
+    } catch (error) {
+      await message({ type: "PAGE_CAPTURE_FAILED", id: captureId, error: error.message });
+    }
+    return;
+  }
 
   const root = document.scrollingElement || document.documentElement;
   const viewportWidth = window.innerWidth;
