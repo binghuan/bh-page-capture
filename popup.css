@@ -8,6 +8,7 @@ main { padding: 24px; }
 h1 { margin: 0; font-size: 19px; letter-spacing: -0.03em; }
 p { margin: 0; }.intro { margin-top: 7px; color: #556176; font-size: 13px; line-height: 1.45; }
 button { width: 100%; margin-top: 22px; border: 0; border-radius: 9px; padding: 11px 14px; background: #4f46e5; color: white; font: inherit; font-size: 13px; font-weight: 650; cursor: pointer; transition: background 120ms ease, transform 120ms ease; }
+button + button { margin-top: 8px; }
 button:hover:not(:disabled) { background: #4338ca; transform: translateY(-1px); } button:focus-visible { outline: 3px solid #c7d2fe; outline-offset: 2px; } button:disabled { cursor: wait; opacity: .62; }
 #status { min-height: 19px; margin-top: 13px; color: #4f46e5; font-size: 12px; font-weight: 600; } #status[data-state="error"] { color: #b42318; } #status[data-state="complete"] { color: #067647; }
 .hint { margin-top: 8px; color: #778196; font-size: 11px; line-height: 1.45; }

@@ -4,7 +4,7 @@ let currentCapture = null;
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message.type === "START_CAPTURE") {
-    startCapture().then(sendResponse).catch((error) => sendResponse({ ok: false, error: error.message }));
+    startCapture(message.format).then(sendResponse).catch((error) => sendResponse({ ok: false, error: error.message }));
     return true;
   }
 
@@ -47,7 +47,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
 });
 
-async function startCapture() {
+async function startCapture(format = "png") {
+  if (format !== "png" && format !== "pdf") return { ok: false, error: "Unknown output format." };
   if (["capturing", "saving"].includes(currentCapture?.state)) {
     return { ok: false, error: "A capture is already in progress." };
   }
@@ -59,7 +60,7 @@ async function startCapture() {
 
   const id = crypto.randomUUID();
   await ensureOffscreenDocument();
-  setStatus({ state: "capturing", id, completed: 0, total: 0, message: "Preparing page…" });
+  setStatus({ state: "capturing", id, format, completed: 0, total: 0, message: "Preparing page…" });
 
   try {
     if (/\.pdf$/i.test(new URL(tab.url).pathname) && /^(https?|file):/.test(tab.url)) {
@@ -80,6 +81,9 @@ async function startCapture() {
 
 async function renderPdf(tab, id) {
   assertActiveCapture(id);
+  if (currentCapture.format === "pdf") {
+    return finishCapture({ id, title: tab.title || "PDF" }, tab.url);
+  }
   setStatus({ ...currentCapture, message: "Opening PDF…" });
   await sendToOffscreen({ type: "OFFSCREEN_RENDER_PDF", url: tab.url, id });
   await finishCapture({ id, title: tab.title || "PDF" });
@@ -121,12 +125,13 @@ async function captureTile(tab, message) {
   return { ok: true };
 }
 
-async function finishCapture(message) {
+async function finishCapture(message, sourcePdfUrl) {
   assertActiveCapture(message.id);
-  setStatus({ ...currentCapture, state: "saving", message: "Saving PNG…" });
-  const filename = makeFilename(message.title);
+  const { format } = currentCapture;
+  setStatus({ ...currentCapture, state: "saving", message: `Saving ${format.toUpperCase()}…` });
+  const filename = makeFilename(message.title, format);
   const result = await sendToOffscreen({
-    type: "OFFSCREEN_SAVE"
+    type: "OFFSCREEN_SAVE", format, sourcePdfUrl
   });
   try {
     await chrome.downloads.download({ url: result.url, filename, saveAs: false });
@@ -154,7 +159,7 @@ async function ensureOffscreenDocument() {
   await chrome.offscreen.createDocument({
     url: OFFSCREEN_DOCUMENT,
     reasons: ["BLOBS", "WORKERS"],
-    justification: "Render PDF pages with a local worker and combine pages or screenshots into one downloadable PNG."
+    justification: "Render PDF pages with a local worker and combine pages or screenshots into a downloadable PNG or PDF."
   });
 }
 
@@ -173,14 +178,14 @@ function setStatus(status) {
   chrome.runtime.sendMessage({ type: "CAPTURE_STATUS", status }).catch(() => {});
 }
 
-function makeFilename(title = "page") {
+function makeFilename(title = "page", format) {
   const safeTitle = title
     .replace(/[\\/:*?"<>|]/g, " ")
     .replace(/\s+/g, " ")
     .trim()
     .slice(0, 80) || "page";
   const stamp = new Date().toISOString().replace(/[:.]/g, "-");
-  return `${safeTitle} — ${stamp}.png`;
+  return `${safeTitle} — ${stamp}.${format}`;
 }
 
 function friendlyError(error) {

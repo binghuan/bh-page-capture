@@ -21,7 +21,7 @@ async function handleMessage(message) {
     const pixelWidth = Math.ceil(message.width * scale);
     const pixelHeight = Math.ceil(message.height * scale);
     if (pixelWidth > 32_767 || pixelHeight > 32_767 || pixelWidth * pixelHeight > 268_000_000) {
-      throw new Error("This page is too large to save as one PNG. Capture it in smaller sections.");
+      throw new Error("This page is too large to capture. Capture it in smaller sections.");
     }
     canvas = document.createElement("canvas");
     canvas.width = pixelWidth;
@@ -52,8 +52,15 @@ async function handleMessage(message) {
   }
 
   if (message.type === "OFFSCREEN_SAVE") {
-    if (!canvas) throw new Error("There is no image to save.");
-    const blob = await new Promise((resolve, reject) => canvas.toBlob((value) => value ? resolve(value) : reject(new Error("Could not create PNG.")), "image/png"));
+    if (!canvas && !message.sourcePdfUrl) throw new Error("There is no image to save.");
+    let blob;
+    if (message.format === "pdf") {
+      const { exportPdf } = await import("./pdf-export.mjs");
+      blob = await exportPdf(canvas, message.sourcePdfUrl);
+    } else {
+      blob = await new Promise((resolve, reject) => canvas.toBlob((value) =>
+        value ? resolve(value) : reject(new Error("Could not create PNG.")), "image/png"));
+    }
     if (exportUrl) URL.revokeObjectURL(exportUrl);
     exportUrl = URL.createObjectURL(blob);
     canvas = undefined;

@@ -117,3 +117,41 @@ test('compositor crops at device scale and retains legacy full tile drawing', as
   await sandbox.handleMessage({ type: 'OFFSCREEN_DRAW_TILE', x: 0, y: 800 });
   assert.deepEqual(calls[1].slice(1), [0, 1000]);
 });
+
+test('PDF export moves breaks above text and preserves every row', async () => {
+  const { exportPdf } = await import('../pdf-export.mjs');
+  const { inflateSync } = require('node:zlib');
+  const context = {
+    fillRect() {},
+    getImageData(x, y, width, height) {
+      const data = new Uint8ClampedArray(width * height * 4);
+      for (let i = 0; i < width * height; i++) {
+        const row = y + Math.floor(i / width);
+        data[i * 4] = row;
+        if (row >= 138 && row <= 144) data[i * 4 + 1] = i % 2;
+      }
+      return { data };
+    }
+  };
+  const blob = await exportPdf({ width: 100, height: 180, getContext: () => context });
+  assert.equal(blob.type, 'application/pdf');
+  const pdf = Buffer.from(await blob.arrayBuffer()).toString('latin1');
+  assert.match(pdf, /\/Count 2 /);
+  const images = [...pdf.matchAll(/\/Height (\d+) .*?\/FlateDecode \/Length (\d+) >>\nstream\n/g)];
+  assert.deepEqual(images.map(match => Number(match[1])), [138, 42]);
+  let row = 0;
+  for (const match of images) {
+    const start = match.index + match[0].length;
+    const rgb = inflateSync(Buffer.from(pdf.slice(start, start + Number(match[2])), 'latin1'));
+    for (let i = 0; i < rgb.length; i += 300) assert.equal(rgb[i], row++);
+  }
+  assert.equal(row, 180);
+});
+
+test('PDF input is saved unchanged and a non-PDF response is rejected', async () => {
+  const { exportPdf } = await import('../pdf-export.mjs');
+  const source = '%PDF-1.4\nfixture\n%%EOF';
+  const blob = await exportPdf(null, 'data:application/pdf,' + encodeURIComponent(source));
+  assert.equal(await blob.text(), source);
+  await assert.rejects(exportPdf(null, 'data:text/html,Oops'), /did not return a PDF/);
+});
