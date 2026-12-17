@@ -3,7 +3,7 @@ import { getDocument, GlobalWorkerOptions } from "./vendor/pdfjs/build/pdf.min.m
 const asset = (path) => new URL(`./vendor/pdfjs/${path}`, import.meta.url).href;
 GlobalWorkerOptions.workerSrc = asset("build/pdf.worker.min.mjs");
 
-export async function renderPdfCanvas(url, progress) {
+export async function renderPdfCanvas(url, progress, targetScale = 2) {
   const response = await fetch(url, { credentials: "include" });
   if (!response.ok) throw new Error(`Could not open the PDF (HTTP ${response.status}).`);
   const task = getDocument({
@@ -26,7 +26,8 @@ export async function renderPdfCanvas(url, progress) {
     }
     // Reserve one pixel per rounded page height and one for the rounded width.
     const heightBudget = 32767 - pages.length;
-    const scale = Math.min(2, 32766 / maxWidth, heightBudget / totalHeight,
+    const maxScale = [1, 2, 3].includes(Number(targetScale)) ? Number(targetScale) : 2;
+    const scale = Math.min(maxScale, 32766 / maxWidth, heightBudget / totalHeight,
       Math.sqrt(268000000 / (maxWidth * totalHeight)));
     if (!(scale > 0)) throw new Error("This PDF is too tall to save as one PNG.");
     const viewports = pages.map(page => page.getViewport({ scale }));

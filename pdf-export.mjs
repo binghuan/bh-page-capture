@@ -98,7 +98,8 @@ export async function exportPdf(canvas, sourcePdfUrl) {
     const data = await compressRows(context, canvas.width, top, lines);
     const image = object(`/Type /XObject /Subtype /Image /Width ${canvas.width} /Height ${lines} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /FlateDecode`, data);
     const h = height * lines / rows;
-    const commands = `q\n${width} 0 0 ${h} 0 ${height - h} cm\n/Shot Do\nQ\n`;
+    const y = Math.abs(height - h) < 1e-6 ? 0 : height - h;
+    const commands = `q\n${width} 0 0 ${Number(h.toFixed(4))} 0 ${Number(y.toFixed(4))} cm\n/Shot Do\nQ\n`;
     const content = object("", new Blob([commands]));
     object(`/Type /Page /Parent 2 0 R /Resources << /XObject << /Shot ${image} >> >> /Contents ${content}`);
   }

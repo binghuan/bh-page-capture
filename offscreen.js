@@ -2,6 +2,7 @@ let canvas;
 let context;
 let scale = 1;
 let exportUrl;
+let pdfChunks = [];
 
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   if (!message.type?.startsWith("OFFSCREEN_")) return;
@@ -13,15 +14,40 @@ async function handleMessage(message) {
   if (message.type === "OFFSCREEN_RENDER_PDF") {
     const { renderPdfCanvas } = await import("./pdf-capture.mjs");
     canvas = await renderPdfCanvas(message.url, (completed, total) =>
-      chrome.runtime.sendMessage({ type: "PDF_CAPTURE_PROGRESS", id: message.id, completed, total }));
+      chrome.runtime.sendMessage({ type: "PDF_CAPTURE_PROGRESS", id: message.id, completed, total }),
+      message.scale);
     return { ok: true };
   }
+
+  if (message.type === "OFFSCREEN_PDF_STREAM_INIT") {
+    pdfChunks = [];
+    return { ok: true };
+  }
+
+  if (message.type === "OFFSCREEN_PDF_STREAM_CHUNK") {
+    pdfChunks.push(message.base64Encoded ? decodeBase64(message.data) : new TextEncoder().encode(message.data));
+    return { ok: true };
+  }
+
+  if (message.type === "OFFSCREEN_PDF_STREAM_FINISH") {
+    if (!pdfChunks.length) throw new Error("No PDF data was received.");
+    const blob = new Blob(pdfChunks, { type: "application/pdf" });
+    pdfChunks = [];
+    if (exportUrl) URL.revokeObjectURL(exportUrl);
+    exportUrl = URL.createObjectURL(blob);
+    return { ok: true, url: exportUrl };
+  }
+
   if (message.type === "OFFSCREEN_INIT") {
     scale = message.scale;
     const pixelWidth = Math.ceil(message.width * scale);
     const pixelHeight = Math.ceil(message.height * scale);
     if (pixelWidth > 32_767 || pixelHeight > 32_767 || pixelWidth * pixelHeight > 268_000_000) {
-      throw new Error("This page is too large to capture. Capture it in smaller sections.");
+      throw new Error(
+        scale > 1
+          ? `This page is too large for ${scale}x PNG (${pixelWidth}×${pixelHeight}px). Try a lower PNG resolution or Save as PDF.`
+          : "This page is too large to capture as PNG. Try Save as PDF instead."
+      );
     }
     canvas = document.createElement("canvas");
     canvas.width = pixelWidth;
@@ -77,6 +103,13 @@ async function handleMessage(message) {
   }
 
   return { ok: false, error: "Unknown compositor action." };
+}
+
+function decodeBase64(data) {
+  const binary = atob(data);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return bytes;
 }
 
 function loadImage(source) {

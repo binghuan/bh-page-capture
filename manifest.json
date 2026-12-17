@@ -1,9 +1,9 @@
 {
   "manifest_version": 3,
   "name": "BH Page Capture",
-  "version": "1.0.0",
-  "description": "Capture and save full-page screenshots as PNG or PDF files.",
-  "permissions": ["activeTab", "scripting", "offscreen", "downloads"],
+  "version": "1.1.0",
+  "description": "Capture and save full-page screenshots as high-resolution PNG or vector PDF files.",
+  "permissions": ["activeTab", "scripting", "offscreen", "downloads", "debugger"],
   "action": {
     "default_title": "BH Page Capture",
     "default_popup": "popup.html",

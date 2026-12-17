@@ -155,3 +155,111 @@ test('PDF input is saved unchanged and a non-PDF response is rejected', async ()
   assert.equal(await blob.text(), source);
   await assert.rejects(exportPdf(null, 'data:text/html,Oops'), /did not return a PDF/);
 });
+
+test('PDF export never emits scientific notation for full-page height transforms', async () => {
+  const { exportPdf } = await import('../pdf-export.mjs');
+  const context = {
+    fillRect() {},
+    getImageData(_x, _y, width, height) {
+      return { data: new Uint8ClampedArray(width * height * 4) };
+    }
+  };
+  // 1200px width previously triggered -1.1368683772161603e-13 on full pages.
+  const blob = await exportPdf({ width: 1200, height: 1697, getContext: () => context });
+  const pdf = Buffer.from(await blob.arrayBuffer()).toString('latin1');
+  assert.doesNotMatch(pdf, /e-\d+ cm/);
+});
+
+test('offscreen assembles streamed vector PDF chunks and reports scale-aware canvas limit errors', async () => {
+  let createdBlob = null;
+  const revoked = [];
+  const sandbox = {
+    chrome: { runtime: { onMessage: { addListener() {} } } },
+    Blob,
+    TextEncoder,
+    Uint8Array,
+    atob,
+    URL: {
+      createObjectURL(blob) { createdBlob = blob; return 'blob:pdf-1'; },
+      revokeObjectURL(url) { revoked.push(url); }
+    },
+    document: { createElement: () => ({ getContext: () => ({}) }) }
+  };
+  vm.createContext(sandbox);
+  vm.runInContext(fs.readFileSync('offscreen.js', 'utf8'), sandbox);
+
+  await sandbox.handleMessage({ type: 'OFFSCREEN_PDF_STREAM_INIT' });
+  await sandbox.handleMessage({
+    type: 'OFFSCREEN_PDF_STREAM_CHUNK',
+    data: Buffer.from('%PDF-1.7\nhello ').toString('base64'),
+    base64Encoded: true
+  });
+  await sandbox.handleMessage({
+    type: 'OFFSCREEN_PDF_STREAM_CHUNK',
+    data: '%%EOF',
+    base64Encoded: false
+  });
+  const finish = await sandbox.handleMessage({ type: 'OFFSCREEN_PDF_STREAM_FINISH' });
+  assert.equal(finish.ok, true);
+  assert.equal(finish.url, 'blob:pdf-1');
+  assert.equal(createdBlob.type, 'application/pdf');
+  assert.equal(await createdBlob.text(), '%PDF-1.7\nhello %%EOF');
+
+  await assert.rejects(
+    sandbox.handleMessage({ type: 'OFFSCREEN_INIT', width: 1440, height: 12000, scale: 3 }),
+    /too large for 3x PNG.*Save as PDF/
+  );
+});
+
+test('vector PDF prep unlocks scroll containers, anchors fixed bars, and restores everything cleanly', async () => {
+  const backgroundSource = fs.readFileSync('background.js', 'utf8');
+  const prepStart = backgroundSource.indexOf('async function prepareVectorPdfPage(captureId)');
+  const captureStart = backgroundSource.indexOf('// Runs in an isolated world');
+  const helperSource = backgroundSource.slice(prepStart, captureStart);
+
+  const root = element({ height: 800, content: 800 });
+  const panel = element({ height: 700, top: 100, content: 2400, overflow: 'auto', parent: root });
+  panel.parentElement = root;
+  panel.nodeType = 1;
+  root.nodeType = 1;
+  panel.scrollTop = 320;
+  const fixedBar = element({ height: 60, top: 0, width: 1200, position: 'fixed', parent: root });
+  fixedBar.nodeType = 1;
+  let removedStyleTag = false;
+  const head = { appendChild(node) { this.child = node; } };
+  const window = {
+    innerWidth: 1440, innerHeight: 800, scrollX: 0, scrollY: 50,
+    scrollTo({ left, top }) { this.scrollX = left; this.scrollY = top; }
+  };
+  const sandbox = {
+    window,
+    globalThis: {},
+    document: {
+      contentType: 'text/html',
+      title: 'Vector Test',
+      scrollingElement: root,
+      documentElement: root,
+      head,
+      createElement: () => ({ textContent: '', remove() { removedStyleTag = true; } }),
+      querySelectorAll: (sel) => sel === 'img' ? [] : [root, panel, fixedBar]
+    },
+    getComputedStyle: (el) => el.computed,
+    requestAnimationFrame: (cb) => cb(),
+    setTimeout: (cb) => cb()
+  };
+  vm.createContext(sandbox);
+  vm.runInContext(helperSource, sandbox);
+
+  const info = await sandbox.prepareVectorPdfPage('cap-1');
+  assert.deepEqual({ ...info }, { isPdf: false, title: 'Vector Test', viewportWidth: 1440, viewportHeight: 800 });
+  assert.match(panel.getAttribute('style'), /overflow:visible/);
+  assert.match(fixedBar.getAttribute('style'), /position:absolute/);
+  assert.ok(head.child.textContent.includes('print-color-adjust: exact'));
+
+  sandbox.restoreVectorPdfPage('cap-1');
+  assert.equal(removedStyleTag, true);
+  assert.equal(panel.getAttribute('style'), 'color: red');
+  assert.equal(fixedBar.getAttribute('style'), 'color: red');
+  assert.equal(panel.scrollTop, 320);
+  assert.equal(window.scrollY, 50);
+});
